@@ -1,0 +1,5 @@
+# Abedy AutoTyper has ZERO third-party runtime dependencies.
+# Everything required to run AbedyAutoTyper.py is in the Python 3.10+ standard library.
+#
+# Optional build dependency (only needed to compile a standalone .exe):
+# pyinstaller>=6.0

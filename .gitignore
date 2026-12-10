@@ -1,0 +1,21 @@
+# Byte-compiled / caches
+__pycache__/
+*.py[cod]
+*$py.class
+
+# PyInstaller build artifacts
+build/
+dist/
+*.spec
+
+# Virtual environments & local tools
+.venv/
+venv/
+env/
+.pytest_cache/
+
+# Local backups & OS files
+*.bak
+Thumbs.db
+Desktop.ini
+.DS_Store

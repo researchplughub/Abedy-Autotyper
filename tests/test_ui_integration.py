@@ -1,0 +1,78 @@
+"""Tkinter GUI integration tests for Abedy AutoTyper."""
+
+import os
+import tempfile
+import unittest
+from unittest import mock
+
+from abedy_autotyper.engine import MODE_EXACT_PASTE, MODE_NORMAL_TYPE, MODE_SMART_CODE
+from abedy_autotyper.ui import AbedyAutoTyperApp
+
+
+@unittest.skipUnless(os.name == "nt", "Windows Tkinter GUI integration test")
+class UiIntegrationTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.app = AbedyAutoTyperApp()
+        self.app.withdraw()
+        self.app.update_idletasks()
+
+    def tearDown(self) -> None:
+        try:
+            self.app._close()
+        except Exception:
+            pass
+
+    def test_editor_shortcuts_ctrl_a_and_ctrl_o_do_not_corrupt_text(self) -> None:
+        self.app.editor.insert("1.0", "alpha\nbeta")
+        res = self.app._on_ctrl_a()
+        self.assertEqual(res, "break")
+        self.assertEqual(self.app.editor.get("sel.first", "sel.last"), "alpha\nbeta")
+
+        # Verify Ctrl+O handler does not insert a newline in the editor
+        with mock.patch("abedy_autotyper.ui.filedialog.askopenfilename", return_value=""):
+            res_o = self.app._on_ctrl_o()
+            self.assertEqual(res_o, "break")
+        self.assertEqual(self.app.editor.get("1.0", "end-1c"), "alpha\nbeta")
+
+    def test_mode_switching_updates_contextual_controls(self) -> None:
+        self.app.mode.set(MODE_EXACT_PASTE)
+        self.app._update_mode_controls()
+        self.assertEqual(str(self.app.speed_scale.cget("state")), "disabled")
+
+        self.app.mode.set(MODE_NORMAL_TYPE)
+        self.app._update_mode_controls()
+        self.assertEqual(str(self.app.speed_scale.cget("state")), "normal")
+
+        self.app.max_speed.set(True)
+        self.app._update_mode_controls()
+        self.assertEqual(str(self.app.speed_scale.cget("state")), "disabled")
+        self.assertIn("MAX", self.app.speed_readout.get())
+
+        self.app.mode.set(MODE_SMART_CODE)
+        self.app._update_mode_controls()
+
+    def test_start_countdown_pause_and_stop(self) -> None:
+        self.app.editor.insert("1.0", "hello world")
+        self.app.delay.set(3)
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch("abedy_autotyper.ui.save_backup_snapshot", return_value=tmp):
+                self.app.start()
+        self.assertTrue(self.app.active)
+        self.assertIsNotNone(self.app.countdown_id)
+        self.assertEqual(str(self.app.start_button.cget("state")), "disabled")
+        self.assertEqual(str(self.app.stop_button.cget("state")), "normal")
+
+        self.app.toggle_pause()
+        self.assertTrue(self.app.pause_event.is_set())
+        self.app.toggle_pause()
+        self.assertFalse(self.app.pause_event.is_set())
+
+        self.app.stop()
+        self.assertFalse(self.app.active)
+        self.assertIsNone(self.app.countdown_id)
+        self.assertEqual(str(self.app.start_button.cget("state")), "normal")
+        self.assertEqual(self.app.status.get(), "Cancelled before starting.")
+
+
+if __name__ == "__main__":
+    unittest.main()

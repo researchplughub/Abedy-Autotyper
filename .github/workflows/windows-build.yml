@@ -1,0 +1,52 @@
+name: Windows Build & Test
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Syntax check
+        run: python -m compileall -q AbedyAutoTyper.py abedy_autotyper tests
+
+      - name: Run unit and integration tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Install PyInstaller
+        run: python -m pip install --upgrade pip pyinstaller
+
+      - name: Build portable Windows EXE
+        run: |
+          python -m PyInstaller --noconfirm --clean --onefile --windowed `
+            --icon assets\abedy_autotyper.ico `
+            --add-data "assets\abedy_autotyper.ico;assets" `
+            --version-file version_info.txt `
+            --name AbedyAutoTyper AbedyAutoTyper.py
+
+      - name: Verify EXE exists
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "dist\AbedyAutoTyper.exe")) {
+            throw "Expected dist\AbedyAutoTyper.exe was not produced."
+          }
+          Get-Item "dist\AbedyAutoTyper.exe" | Select-Object Name, Length
+
+      - name: Upload AbedyAutoTyper.exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AbedyAutoTyper-Windows-EXE
+          path: dist\AbedyAutoTyper.exe
