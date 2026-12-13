@@ -1,4 +1,4 @@
-# Abedy AutoTyper
+# Abedy AutoTyper v1.0.0
 
 **Abedy AutoTyper** is a lightweight, Windows-only desktop utility for transferring programming code, chats, documents, and essays into any target editor—either instantaneously via exact clipboard paste or character-by-character via simulated keyboard input.
 
@@ -23,8 +23,11 @@ Built with the **Python standard library only** at runtime (Tkinter + Win32 `cty
   - Every **START** writes a timestamped `.bak` snapshot to `Documents\AbedyAutoTyper\backups\`.
   - Optional restoration of prior plain-text clipboard content after Exact Paste finishes.
 - **Clean, DPI-Aware Windows UI**
+  - Prominent **START**, **PAUSE / RESUME (F9)**, and **STOP (F8)** buttons directly below the compact, scrollable source editor.
+  - Live speed slider (`1–300 chars/s` with WPM & CPM readout), **Maximum speed** option, and **actual typing speed** readout—adjustable live while typing is running.
+  - Bottom progress bar (`0%–100%`), current lap badge (`Lap: X / Y`), and color-coded status indicator (`READY`, `COUNTDOWN`, `TYPING`, `PAUSED`, `STOPPED`, `COMPLETED`).
+  - Built-in GitHub update checker (`Help > Check for updates...`) with a **Restart to Update** popup when a newer release is published.
   - Toolbar buttons and keyboard shortcuts: **`Ctrl+O`** (Open), **`Ctrl+S`** (Save Copy As), **`Ctrl+A`** (Select All).
-  - Live character/line counter, countdown timer (`0–60s`), laps (`1–100`), optional newline between laps, progress bar, and real-time achieved speed readout.
 
 ---
 

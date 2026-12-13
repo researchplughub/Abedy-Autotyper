@@ -12,6 +12,7 @@ from abedy_autotyper.engine import (
     MODE_SMART_CODE,
     AutoTyperEngine,
     JobConfig,
+    LiveSpeedControl,
     prepare_smart_code_text,
 )
 from abedy_autotyper.storage import decode_source_bytes, is_same_path, save_backup_snapshot
@@ -148,6 +149,36 @@ class EngineAndStorageTests(unittest.TestCase):
         self.assertIn("Completed 60 chars", result)
         # 60 chars at 250 cps should be ~0.24s, definitely faster than 15.6ms*60 = 0.94s
         self.assertLess(elapsed, 0.65)
+
+    def test_live_speed_change_mid_typing_and_telemetry(self) -> None:
+        backend = FakeBackend()
+        engine = AutoTyperEngine(backend=backend, use_high_res_timer=True)
+        live = LiveSpeedControl(15, False)
+        laps_seen: list[tuple[int, int]] = []
+        speeds_seen: list[float] = []
+        cfg = JobConfig(text="a" * 30, mode=MODE_NORMAL_TYPE, laps=2, speed=15, newline_between_laps=True)
+
+        t = threading.Thread(
+            target=engine.run,
+            args=(cfg, threading.Event(), threading.Event()),
+            kwargs={
+                "on_speed": speeds_seen.append,
+                "on_lap": lambda c, tot: laps_seen.append((c, tot)),
+                "speed_control": live,
+            },
+            daemon=True,
+        )
+        t0 = time.perf_counter()
+        t.start()
+        time.sleep(0.12)
+        live.set(300, True)
+        t.join(timeout=2.0)
+        elapsed = time.perf_counter() - t0
+        self.assertFalse(t.is_alive())
+        self.assertEqual(laps_seen, [(1, 2), (2, 2)])
+        self.assertTrue(speeds_seen)
+        # At 15 cps without live speedup, 61 chars would take ~4.0s
+        self.assertLess(elapsed, 1.5)
 
     def test_storage_decoding_and_backup_protection(self) -> None:
         utf16_bytes = "hello\r\nworld".encode("utf-16")
