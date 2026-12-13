@@ -41,8 +41,6 @@ class AbedyAutoTyperApp(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
         self.title(APP_TITLE)
-        self.geometry("920x690")
-        self.minsize(720, 560)
         self.configure(bg="#f3f5f9")
         self._apply_icon()
         self._configure_ttk_theme()
@@ -64,12 +62,12 @@ class AbedyAutoTyperApp(tk.Tk):
         self.paste_shortcut = tk.StringVar(value="ctrl+v")
         self.speed = tk.IntVar(value=80)
         self.max_speed = tk.BooleanVar(value=False)
-        self.delay = tk.IntVar(value=5)
+        self.delay = tk.IntVar(value=3)
         self.laps = tk.IntVar(value=1)
         self.restore = tk.BooleanVar(value=False)
         self.newline_between_laps = tk.BooleanVar(value=True)
         self.smart_indent = tk.BooleanVar(value=True)
-        self.speed_readout = tk.StringVar(value="80 chars/s (~960 WPM)")
+        self.speed_readout = tk.StringVar(value="80 chars/s (960 wpm / 4800 cpm)")
         self.counts_var = tk.StringVar(value="0 chars | 1 line")
         self.status = tk.StringVar(
             value="Ready. Paste code or text, open a file, or load from clipboard."
@@ -82,6 +80,7 @@ class AbedyAutoTyperApp(tk.Tk):
         self._smart_only_controls: list[tk.Widget] = []
 
         self._make_ui()
+        self._fit_window_to_screen()
         self._update_mode_controls()
         self._update_speed_readout()
 
@@ -113,37 +112,53 @@ class AbedyAutoTyperApp(tk.Tk):
                 style.theme_use(theme)
                 break
 
+    def _fit_window_to_screen(self) -> None:
+        """Size window to show all controls cleanly regardless of Windows DPI scaling."""
+        self.update_idletasks()
+        req_w = self.winfo_reqwidth()
+        req_h = self.winfo_reqheight()
+        scr_w = self.winfo_screenwidth()
+        scr_h = self.winfo_screenheight()
+
+        min_w = min(max(680, req_w), max(480, scr_w - 40))
+        min_h = min(max(500, req_h), max(400, scr_h - 60))
+        target_w = min(max(min_w, 860), max(min_w, scr_w - 60))
+        target_h = min(max(min_h, 640), max(min_h, scr_h - 80))
+
+        self.minsize(min_w, min_h)
+        pos_x = max(0, (scr_w - target_w) // 2)
+        pos_y = max(0, (scr_h - target_h) // 2)
+        self.geometry(f"{target_w}x{target_h}+{pos_x}+{pos_y}")
+
     def _make_ui(self) -> None:
         bg = "#f3f5f9"
 
-        # Header
-        header = tk.Frame(self, bg="#14253d", padx=18, pady=12)
+        # Compact Header
+        header = tk.Frame(self, bg="#14253d", padx=14, pady=8)
         header.pack(fill="x")
-        title_row = tk.Frame(header, bg="#14253d")
-        title_row.pack(fill="x")
         tk.Label(
-            title_row,
+            header,
             text="ABEDY AUTOTYPER",
             bg="#14253d",
             fg="white",
-            font=("Segoe UI", 16, "bold"),
+            font=("Segoe UI", 14, "bold"),
         ).pack(side="left")
         tk.Label(
-            title_row,
+            header,
+            text="  Exact Paste  |  Normal Auto-Type  |  Smart Code Typing",
+            bg="#14253d",
+            fg="#b9cce2",
+            font=("Segoe UI", 9),
+        ).pack(side="left", padx=(8, 0))
+        tk.Label(
+            header,
             text=f"v{APP_VERSION}",
             bg="#1e3a5f",
             fg="#d8e7fa",
             font=("Segoe UI", 8, "bold"),
-            padx=8,
+            padx=7,
             pady=2,
-        ).pack(side="right", pady=2)
-        tk.Label(
-            header,
-            text="Exact Paste  |  Normal Auto-Type  |  Smart Code Typing  |  Source-Safe",
-            bg="#14253d",
-            fg="#b9cce2",
-            font=("Segoe UI", 9),
-        ).pack(anchor="w", pady=(2, 0))
+        ).pack(side="right")
 
         # Menu bar
         menu = tk.Menu(self)
@@ -162,18 +177,21 @@ class AbedyAutoTyperApp(tk.Tk):
         menu.add_cascade(label="Help", menu=help_menu)
         self.config(menu=menu)
 
-        wrapper = tk.Frame(self, bg=bg, padx=16, pady=10)
+        # Grid-managed wrapper: row 1 (editor) expands/shrinks so controls NEVER clip!
+        wrapper = tk.Frame(self, bg=bg, padx=14, pady=8)
         wrapper.pack(fill="both", expand=True)
+        wrapper.columnconfigure(0, weight=1)
+        wrapper.rowconfigure(1, weight=1)
 
-        # Toolbar + Source metadata row
+        # Row 0: Toolbar + Source metadata
         toolbar = tk.Frame(wrapper, bg=bg)
-        toolbar.pack(fill="x", pady=(0, 6))
+        toolbar.grid(row=0, column=0, sticky="ew", pady=(0, 4))
         tk.Label(
             toolbar,
             text="SOURCE TEXT / CODE",
             bg=bg,
             fg="#223246",
-            font=("Segoe UI", 10, "bold"),
+            font=("Segoe UI", 9, "bold"),
         ).pack(side="left")
 
         btn_style = dict(
@@ -183,11 +201,11 @@ class AbedyAutoTyperApp(tk.Tk):
             relief="flat",
             cursor="hand2",
             font=("Segoe UI", 8, "bold"),
-            padx=9,
-            pady=3,
+            padx=8,
+            pady=2,
         )
         self.open_btn = tk.Button(toolbar, text="Open File", command=self.open_file, **btn_style)
-        self.open_btn.pack(side="left", padx=(12, 4))
+        self.open_btn.pack(side="left", padx=(10, 4))
         self.save_btn = tk.Button(toolbar, text="Save As", command=self.save_file, **btn_style)
         self.save_btn.pack(side="left", padx=4)
         self.clip_btn = tk.Button(
@@ -199,23 +217,24 @@ class AbedyAutoTyperApp(tk.Tk):
         self._lockable_controls.extend([self.open_btn, self.save_btn, self.clip_btn, self.clear_btn])
 
         self.source_label = tk.Label(
-            toolbar, text="Unsaved source", bg=bg, fg="#56677d", font=("Segoe UI", 9)
+            toolbar, text="Unsaved source", bg=bg, fg="#56677d", font=("Segoe UI", 8)
         )
         self.source_label.pack(side="right")
 
-        # Text editor
+        # Row 1: Resizable Text Editor (height=7 prevents pushing bottom controls off-screen)
         editor_frame = tk.Frame(wrapper, bg="#dce3ee", bd=1, relief="solid")
-        editor_frame.pack(fill="both", expand=True, pady=(0, 4))
+        editor_frame.grid(row=1, column=0, sticky="nsew", pady=(0, 3))
         self.editor = tk.Text(
             editor_frame,
+            height=7,
             wrap="none",
             undo=True,
             font=("Consolas", 10),
             bg="white",
             fg="#1c2937",
             insertbackground="#163e73",
-            padx=9,
-            pady=8,
+            padx=8,
+            pady=6,
             relief="flat",
             tabs=("32",),
         )
@@ -245,9 +264,9 @@ class AbedyAutoTyperApp(tk.Tk):
         self.editor.bind("<KeyRelease>", lambda _e: self._update_counts())
         self.editor.bind("<<Paste>>", lambda _e: self.after(10, self._update_counts))
 
-        # Character / line count bar
+        # Row 2: Shortcuts & character/line counts
         meta_row = tk.Frame(wrapper, bg=bg)
-        meta_row.pack(fill="x", pady=(0, 8))
+        meta_row.grid(row=2, column=0, sticky="ew", pady=(0, 6))
         tk.Label(
             meta_row,
             textvariable=self.counts_var,
@@ -263,9 +282,61 @@ class AbedyAutoTyperApp(tk.Tk):
             font=("Segoe UI", 8),
         ).pack(side="left")
 
-        # Settings grid (2 balanced columns)
+        # Row 3: Primary Action Buttons right below editor (START / PAUSE-RESUME / STOP)
+        btns = tk.Frame(wrapper, bg=bg)
+        btns.grid(row=3, column=0, sticky="ew", pady=(0, 6))
+        self.start_button = tk.Button(
+            btns,
+            text="▶  START",
+            font=("Segoe UI", 10, "bold"),
+            bg="#1264c8",
+            fg="white",
+            activebackground="#0e54aa",
+            activeforeground="white",
+            relief="flat",
+            cursor="hand2",
+            padx=14,
+            pady=6,
+            command=self.start,
+        )
+        self.start_button.pack(side="left", fill="x", expand=True, padx=(0, 6))
+
+        self.pause_button = tk.Button(
+            btns,
+            text="Ⅱ  PAUSE (F9)",
+            font=("Segoe UI", 10, "bold"),
+            bg="#e8a83e",
+            fg="#172b42",
+            activebackground="#f0bc65",
+            relief="flat",
+            cursor="hand2",
+            padx=12,
+            pady=6,
+            state="disabled",
+            command=self.toggle_pause,
+        )
+        self.pause_button.pack(side="left", fill="x", expand=True, padx=(0, 6))
+
+        self.stop_button = tk.Button(
+            btns,
+            text="■  STOP (F8)",
+            font=("Segoe UI", 10, "bold"),
+            bg="#de4b4b",
+            fg="white",
+            activebackground="#c53b3b",
+            activeforeground="white",
+            relief="flat",
+            cursor="hand2",
+            padx=12,
+            pady=6,
+            state="disabled",
+            command=self.stop,
+        )
+        self.stop_button.pack(side="left", fill="x", expand=True)
+
+        # Row 4: Settings grid (2 balanced columns)
         settings = tk.Frame(wrapper, bg=bg)
-        settings.pack(fill="x")
+        settings.grid(row=4, column=0, sticky="ew", pady=(0, 6))
         settings.columnconfigure(0, weight=1, uniform="cfg")
         settings.columnconfigure(1, weight=1, uniform="cfg")
 
@@ -275,14 +346,14 @@ class AbedyAutoTyperApp(tk.Tk):
             bg=bg,
             fg="#223246",
             font=("Segoe UI", 9, "bold"),
-            padx=10,
-            pady=6,
+            padx=9,
+            pady=4,
         )
-        mode_box.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
+        mode_box.grid(row=0, column=0, sticky="nsew", padx=(0, 6))
 
         rb_paste = tk.Radiobutton(
             mode_box,
-            text="Exact Paste (preserves exact whitespace & line endings)",
+            text="Exact Paste (preserves whitespace & line endings)",
             variable=self.mode,
             value=MODE_EXACT_PASTE,
             bg=bg,
@@ -316,8 +387,8 @@ class AbedyAutoTyperApp(tk.Tk):
         self._lockable_controls.extend([rb_paste, rb_type, rb_smart])
 
         paste_row = tk.Frame(mode_box, bg=bg)
-        paste_row.pack(fill="x", pady=(4, 2))
-        lbl_paste_sc = tk.Label(paste_row, text="Paste shortcut:", bg=bg, font=("Segoe UI", 9))
+        paste_row.pack(fill="x", pady=(2, 1))
+        lbl_paste_sc = tk.Label(paste_row, text="Paste key:", bg=bg, font=("Segoe UI", 8))
         lbl_paste_sc.pack(side="left")
         rb_cv = tk.Radiobutton(
             paste_row,
@@ -326,17 +397,17 @@ class AbedyAutoTyperApp(tk.Tk):
             value="ctrl+v",
             bg=bg,
             activebackground=bg,
-            font=("Segoe UI", 9),
+            font=("Segoe UI", 8),
         )
-        rb_cv.pack(side="left", padx=(6, 4))
+        rb_cv.pack(side="left", padx=(4, 2))
         rb_csv = tk.Radiobutton(
             paste_row,
-            text="Ctrl+Shift+V (Terminals)",
+            text="Ctrl+Shift+V",
             variable=self.paste_shortcut,
             value="ctrl+shift+v",
             bg=bg,
             activebackground=bg,
-            font=("Segoe UI", 9),
+            font=("Segoe UI", 8),
         )
         rb_csv.pack(side="left")
         self._paste_only_controls.extend([lbl_paste_sc, rb_cv, rb_csv])
@@ -344,11 +415,11 @@ class AbedyAutoTyperApp(tk.Tk):
 
         chk_restore = tk.Checkbutton(
             mode_box,
-            text="Restore previous plain-text clipboard after paste",
+            text="Restore previous plain-text clipboard",
             variable=self.restore,
             bg=bg,
             activebackground=bg,
-            font=("Segoe UI", 9),
+            font=("Segoe UI", 8),
         )
         chk_restore.pack(anchor="w")
         self._paste_only_controls.append(chk_restore)
@@ -356,11 +427,11 @@ class AbedyAutoTyperApp(tk.Tk):
 
         chk_smart = tk.Checkbutton(
             mode_box,
-            text="Smart indent correction (skip editor auto-indent; never deletes)",
+            text="Smart indent correction (never deletes existing text)",
             variable=self.smart_indent,
             bg=bg,
             activebackground=bg,
-            font=("Segoe UI", 9),
+            font=("Segoe UI", 8),
         )
         chk_smart.pack(anchor="w")
         self._smart_only_controls.append(chk_smart)
@@ -372,7 +443,7 @@ class AbedyAutoTyperApp(tk.Tk):
             variable=self.newline_between_laps,
             bg=bg,
             activebackground=bg,
-            font=("Segoe UI", 9),
+            font=("Segoe UI", 8),
         )
         chk_nl.pack(anchor="w")
         self._lockable_controls.append(chk_nl)
@@ -384,19 +455,19 @@ class AbedyAutoTyperApp(tk.Tk):
             bg=bg,
             fg="#223246",
             font=("Segoe UI", 9, "bold"),
-            padx=10,
-            pady=6,
+            padx=9,
+            pady=4,
         )
         timing_box.grid(row=0, column=1, sticky="nsew")
 
         spin_row = tk.Frame(timing_box, bg=bg)
-        spin_row.pack(fill="x", pady=(2, 6))
+        spin_row.pack(fill="x", pady=(2, 4))
         tk.Label(spin_row, text="Countdown (s):", bg=bg, font=("Segoe UI", 9)).pack(side="left")
         self.delay_spin = tk.Spinbox(spin_row, from_=0, to=60, width=5, textvariable=self.delay)
-        self.delay_spin.pack(side="left", padx=(6, 16))
+        self.delay_spin.pack(side="left", padx=(4, 12))
         tk.Label(spin_row, text="Laps:", bg=bg, font=("Segoe UI", 9)).pack(side="left")
         self.laps_spin = tk.Spinbox(spin_row, from_=1, to=100, width=5, textvariable=self.laps)
-        self.laps_spin.pack(side="left", padx=6)
+        self.laps_spin.pack(side="left", padx=4)
         self._lockable_controls.extend([self.delay_spin, self.laps_spin])
 
         speed_hdr = tk.Frame(timing_box, bg=bg)
@@ -425,7 +496,7 @@ class AbedyAutoTyperApp(tk.Tk):
             showvalue=False,
             command=lambda _v: self._update_speed_readout(),
         )
-        self.speed_scale.pack(fill="x", pady=(2, 2))
+        self.speed_scale.pack(fill="x", pady=(1, 1))
 
         self.max_speed_chk = tk.Checkbutton(
             timing_box,
@@ -433,105 +504,56 @@ class AbedyAutoTyperApp(tk.Tk):
             variable=self.max_speed,
             bg=bg,
             activebackground=bg,
-            font=("Segoe UI", 9),
+            font=("Segoe UI", 8),
             command=self._update_mode_controls,
         )
         self.max_speed_chk.pack(anchor="w")
 
         self.speed_note_lbl = tk.Label(
             timing_box,
-            text="High CPS (100-300+) depends on the target editor's input queue speed.",
+            text="Speed applies to Normal Auto-Type & Smart Code (Exact Paste is instant).",
             bg=bg,
             fg="#5e6f84",
             font=("Segoe UI", 8),
         )
-        self.speed_note_lbl.pack(anchor="w", pady=(2, 0))
+        self.speed_note_lbl.pack(anchor="w", pady=(1, 0))
         self._type_only_controls.extend(
-            [self.speed_title_lbl, self.speed_val_lbl, self.speed_scale, self.max_speed_chk, self.speed_note_lbl]
+            [self.max_speed_chk, self.speed_note_lbl]
         )
         self._lockable_controls.extend([self.speed_scale, self.max_speed_chk])
 
-        # Primary Action Buttons
-        btns = tk.Frame(wrapper, bg=bg)
-        btns.pack(fill="x", pady=(10, 6))
-        self.start_button = tk.Button(
-            btns,
-            text="▶  START",
-            font=("Segoe UI", 11, "bold"),
-            bg="#1264c8",
-            fg="white",
-            activebackground="#0e54aa",
-            activeforeground="white",
-            relief="flat",
-            cursor="hand2",
-            padx=16,
-            pady=8,
-            command=self.start,
-        )
-        self.start_button.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        # Row 5-7: Progress, Status, and Tip
+        self.progress_bar = ttk.Progressbar(wrapper, maximum=100, variable=self.progress)
+        self.progress_bar.grid(row=5, column=0, sticky="ew", pady=(0, 4))
 
-        self.pause_button = tk.Button(
-            btns,
-            text="Ⅱ  PAUSE (F9)",
-            font=("Segoe UI", 10, "bold"),
-            bg="#e8a83e",
-            fg="#172b42",
-            activebackground="#f0bc65",
-            relief="flat",
-            cursor="hand2",
-            padx=12,
-            pady=8,
-            state="disabled",
-            command=self.toggle_pause,
-        )
-        self.pause_button.pack(side="left", fill="x", expand=True, padx=(0, 8))
-
-        self.stop_button = tk.Button(
-            btns,
-            text="■  STOP (F8)",
-            font=("Segoe UI", 10, "bold"),
-            bg="#de4b4b",
-            fg="white",
-            activebackground="#c53b3b",
-            activeforeground="white",
-            relief="flat",
-            cursor="hand2",
-            padx=12,
-            pady=8,
-            state="disabled",
-            command=self.stop,
-        )
-        self.stop_button.pack(side="left", fill="x", expand=True)
-
-        # Progress & Status
-        ttk.Progressbar(wrapper, maximum=100, variable=self.progress).pack(fill="x", pady=(2, 5))
-        tk.Label(
+        self.status_label = tk.Label(
             wrapper,
             textvariable=self.status,
             bg=bg,
             fg="#1f354d",
             anchor="w",
             font=("Segoe UI", 9, "bold"),
-        ).pack(fill="x")
+        )
+        self.status_label.grid(row=6, column=0, sticky="ew")
 
         self.tip_label = tk.Label(
             wrapper,
             text=(
-                "Tip: Click your target editor before the countdown ends. "
-                "Global hotkeys: F8 = Stop, F9 = Pause/Resume. "
-                "Backups are saved in Documents\\AbedyAutoTyper\\backups before each run."
+                "Tip: Click your target editor before countdown ends. "
+                "F8 = Stop | F9 = Pause/Resume. "
+                "Backups saved in Documents\\AbedyAutoTyper\\backups."
             ),
             bg=bg,
             fg="#627286",
             anchor="w",
             justify="left",
-            wraplength=860,
+            wraplength=820,
             font=("Segoe UI", 8),
         )
-        self.tip_label.pack(fill="x", pady=(4, 0))
+        self.tip_label.grid(row=7, column=0, sticky="ew", pady=(2, 0))
         wrapper.bind(
             "<Configure>",
-            lambda e: self.tip_label.configure(wraplength=max(320, e.width - 36)),
+            lambda e: self.tip_label.configure(wraplength=max(320, e.width - 32)),
         )
 
     def _on_ctrl_o(self, _event=None) -> str:
@@ -559,8 +581,9 @@ class AbedyAutoTyperApp(tk.Tk):
             self.speed_readout.set("MAX (unthrottled)")
         else:
             cps = int(self.speed.get())
+            cpm = cps * 60
             wpm = cps * 12
-            self.speed_readout.set(f"{cps} chars/s (~{wpm} WPM)")
+            self.speed_readout.set(f"{cps} chars/s ({wpm} wpm / {cpm} cpm)")
 
     def _update_mode_controls(self) -> None:
         self._update_speed_readout()
@@ -576,10 +599,8 @@ class AbedyAutoTyperApp(tk.Tk):
         for w in self._smart_only_controls:
             w.config(state="normal" if is_smart else "disabled")
         for w in self._type_only_controls:
-            if w is self.speed_scale:
-                w.config(state="normal" if (is_type and not self.max_speed.get()) else "disabled")
-            else:
-                w.config(state="normal" if is_type else "disabled")
+            w.config(state="normal" if is_type else "disabled")
+        self.speed_scale.config(state="disabled" if self.max_speed.get() else "normal")
 
     def _set_controls_active(self, running: bool) -> None:
         state = "disabled" if running else "normal"

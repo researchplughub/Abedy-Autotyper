@@ -37,11 +37,14 @@ class UiIntegrationTests(unittest.TestCase):
     def test_mode_switching_updates_contextual_controls(self) -> None:
         self.app.mode.set(MODE_EXACT_PASTE)
         self.app._update_mode_controls()
-        self.assertEqual(str(self.app.speed_scale.cget("state")), "disabled")
+        # Speed slider remains adjustable; max-speed checkbox is typing-only
+        self.assertEqual(str(self.app.speed_scale.cget("state")), "normal")
+        self.assertEqual(str(self.app.max_speed_chk.cget("state")), "disabled")
 
         self.app.mode.set(MODE_NORMAL_TYPE)
         self.app._update_mode_controls()
         self.assertEqual(str(self.app.speed_scale.cget("state")), "normal")
+        self.assertEqual(str(self.app.max_speed_chk.cget("state")), "normal")
 
         self.app.max_speed.set(True)
         self.app._update_mode_controls()
@@ -50,6 +53,21 @@ class UiIntegrationTests(unittest.TestCase):
 
         self.app.mode.set(MODE_SMART_CODE)
         self.app._update_mode_controls()
+
+    def test_all_controls_fit_inside_window_bounds(self) -> None:
+        self.app.deiconify()
+        self.app.update()
+        win_bottom = self.app.winfo_rooty() + self.app.winfo_height()
+        for widget in (
+            self.app.start_button,
+            self.app.pause_button,
+            self.app.stop_button,
+            self.app.speed_scale,
+            self.app.progress_bar,
+            self.app.status_label,
+        ):
+            self.assertGreater(widget.winfo_height(), 0)
+            self.assertLessEqual(widget.winfo_rooty() + widget.winfo_height(), win_bottom)
 
     def test_start_countdown_pause_and_stop(self) -> None:
         self.app.editor.insert("1.0", "hello world")
