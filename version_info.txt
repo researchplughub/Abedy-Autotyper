@@ -4,8 +4,8 @@
 
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(2, 0, 0, 0),
-    prodvers=(2, 0, 0, 0),
+    filevers=(1, 0, 0, 0),
+    prodvers=(1, 0, 0, 0),
     mask=0x3F,
     flags=0x0,
     OS=0x40004,
@@ -21,12 +21,12 @@ VSVersionInfo(
           [
             StringStruct(u'CompanyName', u'researchplughub'),
             StringStruct(u'FileDescription', u'Abedy AutoTyper - Reliable Windows AutoTyper & Exact Paste Utility'),
-            StringStruct(u'FileVersion', u'2.0.0.0'),
+            StringStruct(u'FileVersion', u'1.0.0.0'),
             StringStruct(u'InternalName', u'AbedyAutoTyper'),
             StringStruct(u'LegalCopyright', u'Copyright (c) researchplughub'),
             StringStruct(u'OriginalFilename', u'AbedyAutoTyper.exe'),
             StringStruct(u'ProductName', u'Abedy AutoTyper'),
-            StringStruct(u'ProductVersion', u'2.0.0.0')
+            StringStruct(u'ProductVersion', u'1.0.0.0')
           ]
         )
       ]

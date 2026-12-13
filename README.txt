@@ -1,4 +1,4 @@
-ABEDY AUTOTYPER -- WINDOWS (v2.0.0)
+ABEDY AUTOTYPER -- WINDOWS (v1.0.0)
 =========================================
 
 See README.md for full documentation.
