@@ -1,27 +1,50 @@
 """Tkinter GUI integration tests for Abedy AutoTyper."""
 
+import gc
 import os
+from pathlib import Path
 import tempfile
+import time
 import unittest
 from unittest import mock
 
-from abedy_autotyper.engine import MODE_EXACT_PASTE, MODE_NORMAL_TYPE, MODE_SMART_CODE
-from abedy_autotyper.ui import AbedyAutoTyperApp, UpdateDialog
+from abedy_autotyper.engine import (
+    MODE_EXACT_PASTE,
+    MODE_NORMAL_TYPE,
+    MODE_SMART_CODE,
+    AutoTyperEngine,
+)
+from abedy_autotyper.hotkeys import HotkeyRegistrationResult
+from abedy_autotyper.ui import (
+    AbedyAutoTyperApp,
+    GreenProgressBar,
+    HotkeysDialog,
+    UpdateDialog,
+)
 from abedy_autotyper.updater import ReleaseInfo
 
 
 @unittest.skipUnless(os.name == "nt", "Windows Tkinter GUI integration test")
 class UiIntegrationTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.app = AbedyAutoTyperApp(check_updates_on_start=False)
+        self._tmp_dir = tempfile.TemporaryDirectory()
+        self.app = AbedyAutoTyperApp(
+            check_updates_on_start=False,
+            settings_path=Path(self._tmp_dir.name) / "settings.json",
+        )
         self.app.withdraw()
         self.app.update_idletasks()
 
     def tearDown(self) -> None:
         try:
-            self.app._close()
+            if getattr(self, "app", None) is not None:
+                self.app._close()
+                self.app = None
         except Exception:
-            pass
+            self.app = None
+        finally:
+            gc.collect()
+            self._tmp_dir.cleanup()
 
     def test_editor_shortcuts_ctrl_a_and_ctrl_o_do_not_corrupt_text(self) -> None:
         self.app.editor.insert("1.0", "alpha\nbeta")
@@ -89,7 +112,9 @@ class UiIntegrationTests(unittest.TestCase):
         self.assertTrue(self.app.active)
         self.assertIsNotNone(self.app.countdown_id)
         self.assertEqual(self.app.state_badge_var.get(), "COUNTDOWN")
+        self.assertIn("STARTING", str(self.app.start_button.cget("text")))
         self.assertEqual(str(self.app.start_button.cget("state")), "disabled")
+        self.assertEqual(str(self.app.pause_button.cget("state")), "normal")
         self.assertEqual(str(self.app.stop_button.cget("state")), "normal")
         # Speed slider stays enabled and updates live speed while active
         self.assertEqual(str(self.app.speed_scale.cget("state")), "normal")
@@ -100,15 +125,155 @@ class UiIntegrationTests(unittest.TestCase):
         self.app.toggle_pause()
         self.assertTrue(self.app.pause_event.is_set())
         self.assertEqual(self.app.state_badge_var.get(), "PAUSED")
+        self.assertIn("PAUSED", str(self.app.start_button.cget("text")))
+        self.assertIn("RESUME", str(self.app.pause_button.cget("text")))
         self.app.toggle_pause()
         self.assertFalse(self.app.pause_event.is_set())
+        self.assertIn("PAUSE", str(self.app.pause_button.cget("text")))
 
         self.app.stop()
         self.assertFalse(self.app.active)
         self.assertIsNone(self.app.countdown_id)
         self.assertEqual(str(self.app.start_button.cget("state")), "normal")
+        self.assertEqual(str(self.app.start_button.cget("text")), "▶  START")
         self.assertEqual(self.app.state_badge_var.get(), "STOPPED")
         self.assertEqual(self.app.status.get(), "Stopped before typing started.")
+
+    def test_hotkey_fallback_status_and_hotkeys_dialog(self) -> None:
+        fallback_reg = HotkeyRegistrationResult(
+            stop_requested="F8",
+            stop_registered="Ctrl+Shift+F8",
+            stop_is_fallback=True,
+            stop_error=1409,
+            pause_requested="F9",
+            pause_registered="Ctrl+Shift+F9",
+            pause_is_fallback=True,
+            pause_error=1409,
+        )
+        self.app._apply_hotkey_status(fallback_reg, update_status_bar=True)
+        self.assertIn("Ctrl+Shift+F8", self.app.status.get())
+        self.assertIn("Ctrl+Shift+F9", self.app.status.get())
+        self.assertIn("Ctrl+Shift+F8", str(self.app.stop_button.cget("text")))
+        self.assertIn("Ctrl+Shift+F9", str(self.app.pause_button.cget("text")))
+
+        dlg = self.app.open_hotkeys_dialog()
+        self.assertIsInstance(dlg, HotkeysDialog)
+        with mock.patch.object(
+            self.app.hotkeys,
+            "reconfigure",
+            return_value=HotkeyRegistrationResult(
+                stop_requested="Ctrl+Alt+X",
+                stop_registered="Ctrl+Alt+X",
+                stop_is_fallback=False,
+                stop_error=0,
+                pause_requested="Ctrl+Alt+P",
+                pause_registered="Ctrl+Alt+P",
+                pause_is_fallback=False,
+                pause_error=0,
+            ),
+        ):
+            reg = self.app.reconfigure_hotkeys("Ctrl+Alt+X", "Ctrl+Alt+P", True)
+            self.assertEqual(reg.stop_registered, "Ctrl+Alt+X")
+            self.assertIn("Ctrl+Alt+X", self.app.shortcuts_hint_var.get())
+        dlg.destroy()
+
+    def test_ui_end_to_end_multiline_python_and_laps(self) -> None:
+        class DummyBackend:
+            def __init__(self) -> None:
+                self.chars: list[str] = []
+
+            def get_clipboard_text(self):
+                return None
+
+            def set_clipboard_text(self, text: str) -> None:
+                pass
+
+            def press_paste(self, shortcut: str) -> None:
+                pass
+
+            def send_char(self, ch: str) -> None:
+                self.chars.append(ch)
+
+            def release_modifiers(self, force_common: bool = False) -> None:
+                pass
+
+        backend = DummyBackend()
+        self.app.engine = AutoTyperEngine(backend=backend, sleeper=lambda _s: None, use_high_res_timer=False)
+        self.app.mode.set(MODE_SMART_CODE)
+        self.app._update_mode_controls()
+        self.app.delay.set(0)
+        self.app.laps.set(3)
+        self.app.speed.set(250)
+        self.app.editor.insert("1.0", "for i in range(2):\n    print(i)")
+
+        with mock.patch("abedy_autotyper.ui.save_backup_snapshot", return_value=self._tmp_dir.name):
+            self.app.start()
+
+        deadline = time.time() + 4.0
+        while self.app.active and time.time() < deadline:
+            self.app.update()
+            time.sleep(0.02)
+
+        self.assertFalse(self.app.active)
+        self.assertIsInstance(self.app.progress_bar, GreenProgressBar)
+        self.assertEqual(self.app.progress_bar.BAR_GREEN, "#22a559")
+        self.assertEqual(self.app.state_badge_var.get(), "COMPLETED")
+        self.assertEqual(self.app.progress_bar.get(), 100.0)
+        self.assertTrue(self.app.progress_pct_var.get().startswith("100% ("))
+        self.assertTrue(self.app.status.get().startswith("Typing Completed Successfully"))
+        self.assertEqual(self.app.lap_var.get(), "Lap: 3 / 3")
+        self.assertIn("Actual:", self.app.actual_speed_var.get())
+        self.assertNotIn("--", self.app.actual_speed_var.get())
+        self.assertEqual(str(self.app.start_button.cget("text")), "▶  START")
+
+    def test_ui_progress_preserves_partial_progress_on_stop(self) -> None:
+        class DummyBackend:
+            def __init__(self) -> None:
+                self.chars: list[str] = []
+
+            def get_clipboard_text(self):
+                return None
+
+            def set_clipboard_text(self, text: str) -> None:
+                pass
+
+            def press_paste(self, shortcut: str) -> None:
+                pass
+
+            def send_char(self, ch: str) -> None:
+                self.chars.append(ch)
+
+            def release_modifiers(self, force_common: bool = False) -> None:
+                pass
+
+        backend = DummyBackend()
+        self.app.engine = AutoTyperEngine(backend=backend, use_high_res_timer=False)
+        self.app.mode.set(MODE_NORMAL_TYPE)
+        self.app._update_mode_controls()
+        self.app.delay.set(0)
+        self.app.laps.set(1)
+        self.app.speed.set(40)
+        self.app.editor.insert("1.0", "A" * 80)
+
+        with mock.patch("abedy_autotyper.ui.save_backup_snapshot", return_value=self._tmp_dir.name):
+            self.app.start()
+
+        deadline = time.time() + 1.5
+        while len(backend.chars) < 10 and time.time() < deadline:
+            self.app.update()
+            time.sleep(0.02)
+        self.app.stop()
+        deadline = time.time() + 1.5
+        while self.app.active and time.time() < deadline:
+            self.app.update()
+            time.sleep(0.02)
+
+        self.assertFalse(self.app.active)
+        self.assertEqual(self.app.state_badge_var.get(), "STOPPED")
+        pct = self.app.progress_bar.get()
+        self.assertGreater(pct, 0.0)
+        self.assertLess(pct, 100.0)
+        self.assertIn("/80 chars)", self.app.progress_pct_var.get())
 
     def test_update_popup_and_header_pill_when_newer_release_found(self) -> None:
         release = ReleaseInfo(

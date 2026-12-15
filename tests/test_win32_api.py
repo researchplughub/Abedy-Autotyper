@@ -3,6 +3,7 @@
 import ctypes
 import os
 import unittest
+from unittest import mock
 
 from abedy_autotyper import hotkeys, win32_api
 
@@ -51,13 +52,51 @@ class Win32ApiTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "nt", "Windows hotkey thread test")
     def test_hotkey_manager_starts_and_stops_cleanly(self) -> None:
         mgr = hotkeys.HotkeyManager(on_stop=lambda: None, on_pause=lambda: None)
-        registered, failed = mgr.start(timeout=2.0)
+        reg = mgr.start(timeout=2.0)
         try:
-            self.assertEqual(len(registered) + len(failed), 2)
-            self.assertTrue(all(k in ("F8", "F9") for k in registered + failed))
+            self.assertEqual(reg.stop_requested, "F8")
+            self.assertEqual(reg.pause_requested, "F9")
+            # Either primary or fallback should register on Windows
+            if reg.stop_registered:
+                self.assertIn(reg.stop_registered, [p.label for p in hotkeys.STOP_PRESETS])
+            if reg.pause_registered:
+                self.assertIn(reg.pause_registered, [p.label for p in hotkeys.PAUSE_PRESETS])
         finally:
             mgr.stop()
             self.assertIsNone(mgr._thread)
+
+    @unittest.skipUnless(os.name == "nt", "Windows hotkey fallback test")
+    def test_hotkey_manager_falls_back_when_f8_and_f9_are_busy(self) -> None:
+        def fake_register(_hwnd, _key_id, mods, vk):
+            # Simulate F8 and F9 held by another app (mods == 0 or MOD_NOREPEAT only)
+            if (mods & ~win32_api.MOD_NOREPEAT) == 0 and vk in (win32_api.VK_F8, win32_api.VK_F9):
+                ctypes.set_last_error(1409)
+                return 0
+            return 1
+
+        mgr = hotkeys.HotkeyManager(
+            on_stop=lambda: None,
+            on_pause=lambda: None,
+            stop_label="F8",
+            pause_label="F9",
+            auto_fallback=True,
+        )
+        with (
+            mock.patch.object(hotkeys.user32, "RegisterHotKey", side_effect=fake_register),
+            mock.patch.object(hotkeys.user32, "UnregisterHotKey", return_value=1),
+            mock.patch.object(hotkeys.user32, "GetMessageW", return_value=0),
+        ):
+            reg = mgr.start(timeout=3.0)
+            try:
+                self.assertTrue(mgr._ready.is_set())
+                self.assertEqual(reg.stop_requested, "F8")
+                self.assertEqual(reg.stop_registered, "Ctrl+Shift+F8")
+                self.assertTrue(reg.stop_is_fallback)
+                self.assertEqual(reg.pause_requested, "F9")
+                self.assertEqual(reg.pause_registered, "Ctrl+Shift+F9")
+                self.assertTrue(reg.pause_is_fallback)
+            finally:
+                mgr.stop()
 
 
 if __name__ == "__main__":

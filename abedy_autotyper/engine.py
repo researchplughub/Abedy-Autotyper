@@ -59,6 +59,26 @@ class InputBackend(Protocol):
     def release_modifiers(self, force_common: bool = False) -> None: ...
 
 
+def calculate_total_chars(
+    text: str,
+    mode: str,
+    laps: int,
+    newline_between_laps: bool,
+    smart_indent: bool = True,
+) -> int:
+    """Compute exact total character count across all laps including spaces, tabs, and newlines."""
+    if not text or laps < 1:
+        return 0
+    if mode == MODE_EXACT_PASTE:
+        sep_len = 2 if "\r\n" in text else 1
+        return len(text) * laps + (sep_len * (laps - 1) if newline_between_laps else 0)
+    if mode == MODE_SMART_CODE:
+        prepared = prepare_smart_code_text(text, smart_indent=smart_indent)
+    else:
+        prepared = text.replace("\r\n", "\n").replace("\r", "\n")
+    return len(prepared) * laps + ((laps - 1) if newline_between_laps else 0)
+
+
 class Win32Backend:
     """Default production backend delegating to abedy_autotyper.win32_api."""
 
@@ -76,6 +96,12 @@ class Win32Backend:
 
     def release_modifiers(self, force_common: bool = False) -> None:
         win32_api.release_modifiers(force_common=force_common)
+
+    def wait_for_modifiers(self, stop_event: threading.Event) -> None:
+        win32_api.wait_for_physical_modifiers_clear(stop_event)
+
+    def yield_cpu(self) -> None:
+        win32_api.yield_cpu()
 
 
 def _leading_whitespace(line: str) -> str:
@@ -191,6 +217,7 @@ class AutoTyperEngine:
         pause_event: threading.Event,
         on_status: Optional[Callable[[str], None]] = None,
         on_progress: Optional[Callable[[float], None]] = None,
+        on_counts: Optional[Callable[[int, int], None]] = None,
         on_speed: Optional[Callable[[float], None]] = None,
         on_lap: Optional[Callable[[int, int], None]] = None,
         speed_control: Optional[LiveSpeedControl] = None,
@@ -200,9 +227,12 @@ class AutoTyperEngine:
             if on_status is not None:
                 on_status(msg)
 
-        def emit_progress(pct: float) -> None:
+        def emit_progress(done: int, total_count: int) -> None:
+            pct = (done / total_count * 100.0) if total_count > 0 else 100.0
             if on_progress is not None:
                 on_progress(max(0.0, min(100.0, pct)))
+            if on_counts is not None:
+                on_counts(done, total_count)
 
         def emit_speed(cps: float) -> None:
             if on_speed is not None:
@@ -223,7 +253,7 @@ class AutoTyperEngine:
 
         previous_clipboard: Optional[str] = None
         can_restore = False
-        result = "Completed successfully."
+        result = "Typing Completed Successfully."
 
         try:
             if config.mode == MODE_EXACT_PASTE:
@@ -232,6 +262,15 @@ class AutoTyperEngine:
                     can_restore = previous_clipboard is not None
 
                 line_sep = "\r\n" if "\r\n" in config.text else "\n"
+                total_chars = calculate_total_chars(
+                    config.text,
+                    config.mode,
+                    config.laps,
+                    config.newline_between_laps,
+                    config.smart_indent,
+                )
+                completed_chars = 0
+                emit_progress(0, total_chars)
                 post_paste_wait = 0.75 if (config.laps > 1 or can_restore) else 0.2
                 for lap in range(config.laps):
                     if stop_event.is_set():
@@ -246,16 +285,24 @@ class AutoTyperEngine:
                     ok, _ = self._wait_seconds(0.0, stop_event, pause_event)
                     if not ok:
                         break
+                    if hasattr(self.backend, "wait_for_modifiers"):
+                        self.backend.wait_for_modifiers(stop_event)
                     self.backend.press_paste(config.paste_shortcut)
-                    emit_progress((lap + 1) / config.laps * 100.0)
+                    completed_chars += len(segment)
+                    emit_progress(completed_chars, total_chars)
                     ok, _ = self._wait_seconds(post_paste_wait, stop_event, pause_event)
                     if not ok:
                         break
 
+                emit_progress(completed_chars, total_chars)
                 if stop_event.is_set():
-                    result = "Stopped."
+                    result = f"Stopped ({completed_chars}/{total_chars} chars submitted)."
                 else:
-                    result = f"Completed Exact Paste ({config.laps} lap{'s' if config.laps != 1 else ''})."
+                    result = (
+                        f"Typing Completed Successfully — Exact Paste "
+                        f"({completed_chars}/{total_chars} chars across {config.laps} "
+                        f"lap{'s' if config.laps != 1 else ''})."
+                    )
             else:
                 if config.mode == MODE_SMART_CODE:
                     typed = prepare_smart_code_text(config.text, smart_indent=config.smart_indent)
@@ -266,46 +313,75 @@ class AutoTyperEngine:
 
                 total = len(typed) * config.laps + ((config.laps - 1) if config.newline_between_laps else 0)
                 if total == 0:
-                    emit_progress(100.0)
-                    return "Completed (nothing left to type after indent adjustment)."
+                    emit_progress(0, 0)
+                    return "Typing Completed Successfully (0 chars needed after indent adjustment)."
 
                 completed = 0
+                emit_progress(0, total)
+                if hasattr(self.backend, "wait_for_modifiers"):
+                    self.backend.wait_for_modifiers(stop_event)
+
                 active_start = self.clock()
                 paused_total = 0.0
                 win_start = active_start
                 win_chars = 0
+                last_prog_emit = active_start
 
                 timer_ctx = win32_api.HighResTimer(1) if self.use_high_res_timer else _NullTimer()
                 with timer_ctx:
                     next_deadline = self.clock()
 
-                    def pace_step() -> bool:
-                        nonlocal next_deadline, paused_total, win_start, win_chars
-                        now = self.clock()
+                    def reset_speed_window() -> None:
+                        nonlocal win_start, win_chars, next_deadline
+                        win_start = self.clock()
+                        win_chars = 0
+                        next_deadline = win_start
+
+                    def send_one_char(ch: str) -> bool:
+                        nonlocal completed, paused_total, win_chars, win_start, next_deadline, last_prog_emit
+                        paused = self._wait_if_paused(stop_event, pause_event)
+                        paused_total += paused
+                        if paused > 0:
+                            if hasattr(self.backend, "wait_for_modifiers"):
+                                self.backend.wait_for_modifiers(stop_event)
+                            reset_speed_window()
+                        if stop_event.is_set():
+                            return False
+
+                        self.backend.send_char(ch)
+                        completed += 1
                         win_chars += 1
-                        win_elapsed = now - win_start
-                        if win_elapsed >= 0.25:
-                            emit_speed(win_chars / win_elapsed)
-                            win_start = now
-                            win_chars = 0
+
+                        now = self.clock()
+                        if total <= 200 or (now - last_prog_emit) >= 0.03 or completed == total:
+                            emit_progress(completed, total)
+                            last_prog_emit = now
 
                         cur_speed, is_max = active_speed.get()
                         if is_max:
+                            if self.use_high_res_timer and hasattr(self.backend, "yield_cpu"):
+                                self.backend.yield_cpu()
                             next_deadline = now
-                            return not stop_event.is_set()
+                            ok = not stop_event.is_set()
+                        else:
+                            interval = 1.0 / max(1, cur_speed)
+                            target = next_deadline + interval
+                            if target < now - interval * 2 or target > now + interval * 2:
+                                target = now + interval
+                            next_deadline = target
+                            ok, p = self._wait_seconds(target - now, stop_event, pause_event)
+                            paused_total += p
+                            if p > 0:
+                                if hasattr(self.backend, "wait_for_modifiers"):
+                                    self.backend.wait_for_modifiers(stop_event)
+                                reset_speed_window()
 
-                        interval = 1.0 / max(1, cur_speed)
-                        target = next_deadline + interval
-                        # Re-anchor smoothly if speed changed upward or OS stalled
-                        if target < now - interval * 2 or target > now + interval * 2:
-                            target = now + interval
-                        next_deadline = target
-                        ok, p = self._wait_seconds(target - now, stop_event, pause_event)
-                        paused_total += p
-                        if p > 0:
-                            win_start = self.clock()
+                        after = self.clock()
+                        win_elapsed = after - win_start
+                        if win_elapsed >= 0.20 and win_chars > 0:
+                            emit_speed(win_chars / win_elapsed)
+                            win_start = after
                             win_chars = 0
-                            next_deadline = win_start
                         return ok
 
                     for lap in range(config.laps):
@@ -313,49 +389,29 @@ class AutoTyperEngine:
                             break
                         emit_lap(lap + 1, config.laps)
                         if lap > 0 and config.newline_between_laps:
-                            paused = self._wait_if_paused(stop_event, pause_event)
-                            paused_total += paused
-                            if paused > 0:
-                                win_start = self.clock()
-                                win_chars = 0
-                                next_deadline = win_start
-                            if stop_event.is_set():
-                                break
-                            self.backend.send_char("\n")
-                            completed += 1
-                            if completed == total or completed % 10 == 0:
-                                emit_progress(completed / total * 100.0)
-                            if not pace_step():
+                            if not send_one_char("\n"):
                                 break
 
-                        emit_status(f"{mode_label}: lap {lap + 1} of {config.laps}... (F8 Stop / F9 Pause)")
+                        emit_status(f"{mode_label}: lap {lap + 1} of {config.laps}...")
                         for ch in typed:
-                            paused = self._wait_if_paused(stop_event, pause_event)
-                            paused_total += paused
-                            if paused > 0:
-                                win_start = self.clock()
-                                win_chars = 0
-                                next_deadline = win_start
-                            if stop_event.is_set():
-                                break
-                            self.backend.send_char(ch)
-                            completed += 1
-                            if completed % 8 == 0 or completed == total:
-                                emit_progress(completed / total * 100.0)
-                            if not pace_step():
+                            if not send_one_char(ch):
                                 break
                         if stop_event.is_set():
                             break
 
+                emit_progress(completed, total)
                 active_elapsed = max(0.001, (self.clock() - active_start) - paused_total)
                 actual_cps = completed / active_elapsed
                 emit_speed(actual_cps)
                 if stop_event.is_set():
-                    result = f"Stopped ({completed}/{total} chars sent, ~{actual_cps:.0f} chars/s)."
+                    result = (
+                        f"Stopped ({completed}/{total} chars submitted, "
+                        f"~{actual_cps:.0f} chars/s accepted by Windows)."
+                    )
                 else:
                     result = (
-                        f"Completed {completed} chars in {active_elapsed:.2f}s "
-                        f"(~{actual_cps:.0f} chars/s actual)."
+                        f"Typing Completed Successfully — {completed}/{total} chars "
+                        f"accepted by Windows in {active_elapsed:.2f}s (~{actual_cps:.0f} chars/s)."
                     )
         except Exception as exc:
             result = f"Error: {exc}"

@@ -81,7 +81,8 @@ class EngineAndStorageTests(unittest.TestCase):
             newline_between_laps=True,
         )
         result = engine.run(cfg, threading.Event(), threading.Event())
-        self.assertIn("Completed Exact Paste", result)
+        self.assertTrue(result.startswith("Typing Completed Successfully"))
+        self.assertIn("Exact Paste", result)
         self.assertEqual(
             backend.pastes,
             [
@@ -146,7 +147,8 @@ class EngineAndStorageTests(unittest.TestCase):
         result = engine.run(cfg, threading.Event(), threading.Event())
         elapsed = time.perf_counter() - t0
         self.assertEqual(len(backend.typed_chars), 60)
-        self.assertIn("Completed 60 chars", result)
+        self.assertTrue(result.startswith("Typing Completed Successfully"))
+        self.assertIn("60/60 chars", result)
         # 60 chars at 250 cps should be ~0.24s, definitely faster than 15.6ms*60 = 0.94s
         self.assertLess(elapsed, 0.65)
 
@@ -179,6 +181,142 @@ class EngineAndStorageTests(unittest.TestCase):
         self.assertTrue(speeds_seen)
         # At 15 cps without live speedup, 61 chars would take ~4.0s
         self.assertLess(elapsed, 1.5)
+
+    def test_actual_speed_measures_real_throughput_when_target_throttled(self) -> None:
+        class SlowBackend(FakeBackend):
+            def send_char(self, ch: str) -> None:
+                time.sleep(0.015)
+                super().send_char(ch)
+
+        backend = SlowBackend()
+        engine = AutoTyperEngine(backend=backend, use_high_res_timer=True)
+        speeds_seen: list[float] = []
+        cfg = JobConfig(text="z" * 25, mode=MODE_NORMAL_TYPE, laps=1, speed=300, max_speed=False)
+        result = engine.run(
+            cfg,
+            threading.Event(),
+            threading.Event(),
+            on_speed=speeds_seen.append,
+        )
+        self.assertTrue(speeds_seen)
+        # Real throughput with 15ms/char backend must be well below 300 target (~50-70 cps)
+        self.assertLess(speeds_seen[-1], 110.0)
+        self.assertTrue(result.startswith("Typing Completed Successfully"))
+        self.assertIn("chars/s", result)
+
+    def test_normal_message_multiline_python_and_repeated_laps_smooth_progress(self) -> None:
+        backend = FakeBackend()
+        engine = AutoTyperEngine(backend=backend, sleeper=lambda _s: None, use_high_res_timer=False)
+
+        # 1) Normal message across 3 laps
+        msg = "Hello team, build passed!"
+        prog_msg: list[float] = []
+        laps_msg: list[tuple[int, int]] = []
+        engine.run(
+            JobConfig(text=msg, mode=MODE_NORMAL_TYPE, laps=3, max_speed=True, newline_between_laps=True),
+            threading.Event(),
+            threading.Event(),
+            on_progress=prog_msg.append,
+            on_lap=lambda c, t: laps_msg.append((c, t)),
+        )
+        self.assertEqual("".join(backend.typed_chars), f"{msg}\n{msg}\n{msg}")
+        self.assertEqual(laps_msg, [(1, 3), (2, 3), (3, 3)])
+        # Smooth progress updates on every character when total <= 200
+        self.assertGreater(len(prog_msg), 50)
+        self.assertEqual(prog_msg[-1], 100.0)
+
+        # 2) Multiline Python code across 2 laps (Smart Code + Exact Paste)
+        py_code = "def add(a, b):\n    return a + b\n"
+        backend.typed_chars.clear()
+        engine.run(
+            JobConfig(text=py_code, mode=MODE_SMART_CODE, laps=2, max_speed=True, smart_indent=True),
+            threading.Event(),
+            threading.Event(),
+        )
+        self.assertEqual("".join(backend.typed_chars), f"{py_code}\n{py_code}")
+
+        backend_paste = FakeBackend()
+        engine_paste = AutoTyperEngine(backend=backend_paste, sleeper=lambda _s: None, use_high_res_timer=False)
+        engine_paste.run(
+            JobConfig(text=py_code, mode=MODE_EXACT_PASTE, laps=2, newline_between_laps=True),
+            threading.Event(),
+            threading.Event(),
+        )
+        self.assertEqual(len(backend_paste.pastes), 2)
+        self.assertEqual(backend_paste.pastes[0][1], py_code)
+        self.assertEqual(backend_paste.pastes[1][1], "\n" + py_code)
+
+    def test_normal_auto_type_across_speed_tiers_5_to_300_cps(self) -> None:
+        sample = "Hello\tWorld!\n"
+        for cps, count in ((5, 4), (10, 6), (20, 10), (50, 15), (100, 25), (300, 45)):
+            text = (sample * ((count // len(sample)) + 1))[:count]
+            backend = FakeBackend(initial_clipboard="keep-me")
+            engine = AutoTyperEngine(backend=backend, use_high_res_timer=True)
+            counts_seen: list[tuple[int, int]] = []
+            result = engine.run(
+                JobConfig(text=text, mode=MODE_NORMAL_TYPE, laps=1, speed=cps, max_speed=False),
+                threading.Event(),
+                threading.Event(),
+                on_counts=lambda d, t: counts_seen.append((d, t)),
+            )
+            self.assertEqual("".join(backend.typed_chars), text)
+            self.assertEqual(backend.clipboard_history, [])
+            self.assertEqual(backend.pastes, [])
+            self.assertEqual(counts_seen[0], (0, len(text)))
+            self.assertEqual(counts_seen[-1], (len(text), len(text)))
+            self.assertTrue(result.startswith("Typing Completed Successfully"))
+
+    def test_single_input_event_counted_once_and_failed_input_not_counted(self) -> None:
+        class FailingFourthBackend(FakeBackend):
+            def send_char(self, ch: str) -> None:
+                if len(self.typed_chars) >= 3:
+                    raise OSError(5, "Access denied")
+                super().send_char(ch)
+
+        backend = FailingFourthBackend()
+        engine = AutoTyperEngine(backend=backend, sleeper=lambda _s: None, use_high_res_timer=False)
+        counts_seen: list[tuple[int, int]] = []
+        result = engine.run(
+            JobConfig(text="abcdef", mode=MODE_NORMAL_TYPE, laps=1, max_speed=True),
+            threading.Event(),
+            threading.Event(),
+            on_counts=lambda d, t: counts_seen.append((d, t)),
+        )
+        self.assertEqual(len(backend.typed_chars), 3)
+        self.assertEqual(counts_seen[-1], (3, 6))
+        self.assertTrue(result.startswith("Error:"))
+
+    def test_progress_freezes_on_pause_resumes_and_preserves_partial_on_stop(self) -> None:
+        backend = FakeBackend()
+        engine = AutoTyperEngine(backend=backend, use_high_res_timer=False)
+        stop_event = threading.Event()
+        pause_event = threading.Event()
+        counts_seen: list[tuple[int, int]] = []
+        cfg = JobConfig(text="0123456789" * 6, mode=MODE_NORMAL_TYPE, laps=1, speed=60)
+
+        t = threading.Thread(
+            target=engine.run,
+            args=(cfg, stop_event, pause_event),
+            kwargs={"on_counts": lambda d, tot: counts_seen.append((d, tot))},
+            daemon=True,
+        )
+        t.start()
+        time.sleep(0.12)
+        pause_event.set()
+        time.sleep(0.05)
+        paused_snapshot = counts_seen[-1]
+        time.sleep(0.10)
+        # Progress froze immediately while paused
+        self.assertEqual(counts_seen[-1], paused_snapshot)
+
+        pause_event.clear()
+        time.sleep(0.12)
+        self.assertGreater(counts_seen[-1][0], paused_snapshot[0])
+        stop_event.set()
+        t.join(timeout=1.5)
+        final_done, final_total = counts_seen[-1]
+        self.assertLess(final_done, final_total)
+        self.assertEqual(final_done, len(backend.typed_chars))
 
     def test_storage_decoding_and_backup_protection(self) -> None:
         utf16_bytes = "hello\r\nworld".encode("utf-16")

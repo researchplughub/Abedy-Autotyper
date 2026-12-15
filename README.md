@@ -12,9 +12,10 @@ Built with the **Python standard library only** at runtime (Tkinter + Win32 `cty
   - **Exact Paste:** Transfers plain Unicode text via the Windows clipboard (`CF_UNICODETEXT`), preserving indentation, spaces, tabs, and line endings (`CRLF`/`LF`). Supports selectable **`Ctrl+V`** (standard editors/apps) and **`Ctrl+Shift+V`** (terminals/WSL).
   - **Normal Auto-Type:** Simulates character-by-character typing (`Enter`, `Tab`, and `KEYEVENTF_UNICODE`, including surrogate pairs/emoji and programming symbols) at **1–300 chars/s** or **Maximum speed**.
   - **Smart Code Typing:** Character-by-character typing tailored for code, with **optional Smart Indent Correction** that avoids double-indentation in auto-indenting editors such as VS Code while **never blindly deleting existing text**.
-- **Reliable Global Hotkeys**
-  - **`F8`** — Stop immediately (works during countdown and active typing/pasting, safely releasing any synthetic modifier keys).
+- **Reliable, Configurable Global Hotkeys**
+  - **`F8`** — Stop immediately (works during countdown and active typing/pasting, safely releasing modifier keys).
   - **`F9`** — Pause / Resume (works during both countdown and active execution).
+  - Automatically detects hotkey conflicts (e.g., if another app or instance already registered `F8`/`F9`) and falls back to available alternatives (`Ctrl+Shift+F8` / `Ctrl+Shift+F9`, `Ctrl+Alt+X` / `Ctrl+Alt+P`, etc.), with a **Hotkeys** configurator dialog saved to `Documents\AbedyAutoTyper\settings.json`.
   - Powered by a dedicated Win32 `GetMessageW` hotkey thread so Tkinter's event loop never drops hotkey events.
 - **Data & Source Protection**
   - Loading a file never modifies it on disk.
@@ -25,7 +26,8 @@ Built with the **Python standard library only** at runtime (Tkinter + Win32 `cty
 - **Clean, DPI-Aware Windows UI**
   - Prominent **START**, **PAUSE / RESUME (F9)**, and **STOP (F8)** buttons directly below the compact, scrollable source editor.
   - Live speed slider (`1–300 chars/s` with WPM & CPM readout), **Maximum speed** option, and **actual typing speed** readout—adjustable live while typing is running.
-  - Bottom progress bar (`0%–100%`), current lap badge (`Lap: X / Y`), and color-coded status indicator (`READY`, `COUNTDOWN`, `TYPING`, `PAUSED`, `STOPPED`, `COMPLETED`).
+  - Permanently green progress bar (`0%–100%`) driven directly by submitted character count (`completed / total` across all spaces, tabs, line breaks, and repeated laps), freezing immediately on Pause and preserving partial progress on Stop.
+  - Current lap badge (`Lap: X / Y`) and color-coded status indicator (`READY`, `COUNTDOWN`, `TYPING`, `PAUSED`, `STOPPED`, `COMPLETED`, ending with **`Typing Completed Successfully`**).
   - Built-in GitHub update checker (`Help > Check for updates...`) with a **Restart to Update** popup when a newer release is published.
   - Toolbar buttons and keyboard shortcuts: **`Ctrl+O`** (Open), **`Ctrl+S`** (Save Copy As), **`Ctrl+A`** (Select All).
 
@@ -57,7 +59,7 @@ The standalone executable is created at `dist\AbedyAutoTyper.exe` and runs on Wi
 ## Accuracy, Speed & Smart Code Limitations
 
 - **Exact Paste** is the most reliable option for 100% verbatim indentation, tabs/spaces, and line endings, though a destination app may still normalize line endings or reject clipboard pastes.
-- **High-speed typing (100–300 chars/s / Maximum speed):** Abedy AutoTyper uses Windows 1 ms multimedia timer resolution (`timeBeginPeriod(1)`) and `perf_counter()` deadline pacing, then reports the *actually achieved* character rate. Real-world throughput depends on how fast the target application drains its keyboard input queue.
+- **High-speed typing (100–300 chars/s / Maximum speed) & Windows Input vs. Target App Insertion:** Abedy AutoTyper uses Windows 1 ms multimedia timer resolution (`timeBeginPeriod(1)`) and `perf_counter()` deadline pacing, counting each character once after `SendInput` confirms Windows accepted the input event. Because Windows input injection is asynchronous and one-way, **Windows accepting an event does not guarantee the destination app inserted every character**—heavy editors (e.g., VS Code, browsers, Electron apps) may drop characters or show autocomplete popups at very high speeds. Lower the typing speed or use **Exact Paste** when 100% verbatim transfer is needed.
 - **Smart Code Typing limitations:**
   - **Smart indent correction is optional** and **never sends `Backspace` or `Delete`**, so it cannot accidentally delete existing code.
   - On same-level or deeper-indented lines, it skips leading whitespace that matches the previous non-empty line's indentation (which auto-indenting editors copy on `Enter`).
@@ -76,9 +78,10 @@ Abedy-Autotyper/
 │   ├── __init__.py
 │   ├── engine.py                  # Exact Paste, Normal Auto-Type, Smart Code engine
 │   ├── hotkeys.py                 # Dedicated Win32 message-loop hotkey thread (F8/F9)
-│   ├── storage.py                 # Safe file decoding, path checks, backups
-│   ├── ui.py                      # DPI-aware Tkinter GUI
-│   ├── version.py                 # App metadata & version
+│   ├── storage.py                 # Safe file decoding, path checks, backups, settings
+│   ├── ui.py                      # DPI-aware Tkinter GUI & green progress bar
+│   ├── updater.py                 # GitHub Releases update checker & Restart-to-Update
+│   ├── version.py                 # App metadata & version (`1.0.0`)
 │   └── win32_api.py               # Verified SendInput structs, clipboard, timer
 ├── assets/
 │   └── abedy_autotyper.ico        # Multi-resolution Windows icon

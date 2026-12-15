@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+import json
 from pathlib import Path
 from typing import Optional
 
@@ -54,3 +55,31 @@ def save_backup_snapshot(
         return str(folder)
     except Exception:
         return None
+
+
+def default_settings_file() -> Path:
+    """Return path to persisted user preferences under Documents\\AbedyAutoTyper."""
+    return Path.home() / "Documents" / "AbedyAutoTyper" / "settings.json"
+
+
+def load_user_settings(settings_path: Optional[Path] = None) -> dict:
+    """Load persisted hotkey/app settings safely; returns {} on missing or invalid JSON."""
+    path = settings_path if settings_path is not None else default_settings_file()
+    try:
+        if not path.exists():
+            return {}
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_user_settings(settings: dict, settings_path: Optional[Path] = None) -> bool:
+    """Persist user preferences safely without affecting source files."""
+    path = settings_path if settings_path is not None else default_settings_file()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(settings, indent=2), encoding="utf-8")
+        return True
+    except Exception:
+        return False

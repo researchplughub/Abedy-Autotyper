@@ -21,9 +21,14 @@ KEYEVENTF_SCANCODE = 0x0008
 VK_SHIFT = 0x10
 VK_CONTROL = 0x11
 VK_MENU = 0x12
+VK_LWIN = 0x5B
+VK_RWIN = 0x5C
 VK_LSHIFT = 0xA0
+VK_RSHIFT = 0xA1
 VK_LCONTROL = 0xA2
+VK_RCONTROL = 0xA3
 VK_LMENU = 0xA4
+VK_RMENU = 0xA5
 VK_RETURN = 0x0D
 VK_TAB = 0x09
 VK_V = 0x56
@@ -151,6 +156,8 @@ if os.name == "nt":
     kernel32.GlobalFree.restype = wintypes.HGLOBAL
     kernel32.GetCurrentThreadId.argtypes = ()
     kernel32.GetCurrentThreadId.restype = wintypes.DWORD
+    kernel32.SwitchToThread.argtypes = ()
+    kernel32.SwitchToThread.restype = wintypes.BOOL
 
     user32.RegisterHotKey.argtypes = (wintypes.HWND, ctypes.c_int, wintypes.UINT, wintypes.UINT)
     user32.RegisterHotKey.restype = wintypes.BOOL
@@ -236,6 +243,12 @@ def _send_inputs(items: list[INPUT]) -> None:
     sent = user32.SendInput(len(items), arr, ctypes.sizeof(INPUT))
     if sent != len(items):
         err = ctypes.get_last_error()
+        if err == 5:
+            raise PermissionError(
+                5,
+                "Windows blocked keyboard input (ERROR_ACCESS_DENIED). "
+                "If the target window runs as Administrator, run Abedy AutoTyper as Administrator too.",
+            )
         raise OSError(err, f"Windows SendInput failed (sent {sent}/{len(items)}; error {err})")
 
 
@@ -297,15 +310,63 @@ def release_modifiers(force_common: bool = False) -> None:
         to_release = list(_active_modifiers)
         _active_modifiers.clear()
     if force_common:
-        for vk in (VK_CONTROL, VK_SHIFT, VK_MENU):
+        for vk in (
+            VK_CONTROL,
+            VK_LCONTROL,
+            VK_RCONTROL,
+            VK_SHIFT,
+            VK_LSHIFT,
+            VK_RSHIFT,
+            VK_MENU,
+            VK_LMENU,
+            VK_RMENU,
+        ):
             if vk not in to_release and (user32.GetAsyncKeyState(vk) & 0x8000):
-                # Only release if tracked or explicitly forced during emergency stop cleanup
                 to_release.append(vk)
     if to_release:
         try:
             _send_inputs([_make_vk_input(vk, up=True) for vk in to_release])
         except OSError:
             pass
+
+
+_PHYSICAL_MODIFIERS = (
+    VK_CONTROL,
+    VK_LCONTROL,
+    VK_RCONTROL,
+    VK_SHIFT,
+    VK_LSHIFT,
+    VK_RSHIFT,
+    VK_MENU,
+    VK_LMENU,
+    VK_RMENU,
+    VK_LWIN,
+    VK_RWIN,
+)
+
+
+def wait_for_physical_modifiers_clear(
+    stop_event: Optional[threading.Event] = None,
+    timeout: float = 0.5,
+) -> None:
+    """Wait briefly if Ctrl/Shift/Alt/Win are physically held so typing won't trigger shortcuts."""
+    if os.name != "nt" or user32 is None:
+        return
+    deadline = time.perf_counter() + timeout
+    while time.perf_counter() < deadline:
+        if stop_event is not None and stop_event.is_set():
+            return
+        if not any(user32.GetAsyncKeyState(vk) & 0x8000 for vk in _PHYSICAL_MODIFIERS):
+            return
+        time.sleep(0.015)
+
+
+def yield_cpu() -> None:
+    """Yield remaining CPU slice briefly so target apps can process queued keystrokes."""
+    if os.name == "nt" and kernel32 is not None:
+        kernel32.SwitchToThread()
+    else:
+        time.sleep(0)
 
 
 def press_paste(shortcut: str = "ctrl+v") -> None:
